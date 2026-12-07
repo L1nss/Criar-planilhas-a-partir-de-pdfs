@@ -145,16 +145,16 @@ def criar_excel(
     ws.freeze_panes = "D2"
 
     # Mantém a ordem e as colunas adicionais que o usuário já tenha criado.
-    if ws.max_row == 1 and ws.max_column == 1 and ws.cell(1, 1).value is None:
-        ws.delete_rows(1)
     cabecalhos = {
         str(ws.cell(1, coluna).value): coluna
         for coluna in range(1, ws.max_column + 1)
         if ws.cell(1, coluna).value not in (None, "")
     }
     if not cabecalhos:
-        ws.append([nome for nome, _ in COLUNAS])
-        cabecalhos = {nome: indice for indice, (nome, _) in enumerate(COLUNAS, start=1)}
+        cabecalhos = {}
+        for indice, (nome, _) in enumerate(COLUNAS, start=1):
+            ws.cell(1, indice, nome)
+            cabecalhos[nome] = indice
     for nome, _ in COLUNAS:
         if nome not in cabecalhos:
             coluna = ws.max_column + 1
