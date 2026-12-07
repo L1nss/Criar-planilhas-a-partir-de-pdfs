@@ -17,7 +17,7 @@ administrativo.
 - Lê XML de NF-e anexado ao PDF quando estiver disponível.
 - Identifica possíveis documentos duplicados sem excluir arquivos.
 - Calcula uma pontuação de confiança para indicar o que precisa de revisão.
-- Gera uma planilha Excel com divisórias entre as células, filtros e cabeçalho fixo.
+- Cria a planilha Excel na primeira execução e atualiza o mesmo arquivo nas seguintes, preservando os campos manuais e as linhas já registradas.
 - Mostra quantos documentos deram certo, precisam de revisão ou apresentaram erro.
 - Guarda um log da última execução em `logs\ultima_execucao.log`.
 
@@ -72,6 +72,18 @@ contagem.
 
 O `.bat` também cria na Área de Trabalho um atalho chamado **Extrator de Notas
 Fiscais**, usando o ícone personalizado do projeto.
+
+### Executar automaticamente ao entrar no Windows
+
+1. Deixe o projeto em uma pasta permanente do computador.
+2. Execute `EXECUTAR_NO_WINDOWS.bat` uma vez e conclua a configuração inicial.
+3. Execute `INSTALAR_INICIALIZACAO_WINDOWS.bat` uma vez.
+
+O instalador cria uma tarefa para iniciar o processamento automaticamente
+quando sua conta entrar no Windows. Ela usa as pastas salvas em
+`configuracao.json`, atualiza a planilha existente e grava o resultado em
+`logs\\ultima_execucao.log`. Para alterar as pastas, execute
+`EXECUTAR_NO_WINDOWS.bat` e pressione **C** durante a contagem.
 
 ## Instalação manual
 
