@@ -68,13 +68,26 @@ def _argumentos() -> argparse.Namespace:
         action="store_true",
         help="Escolhe e salva novamente a pasta dos PDFs e o local da planilha.",
     )
+    parser.add_argument(
+        "--automatico",
+        action="store_true",
+        help="Executa usando a configuração existente, sem abrir janelas.",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = _argumentos()
     try:
-        if args.pasta:
+        if args.automatico:
+            if args.pasta or args.saida or args.configurar:
+                raise ValueError("--automatico não pode ser combinado com opções de configuração.")
+            if not ARQUIVO_CONFIGURACAO.exists():
+                raise FileNotFoundError(
+                    "Faça a configuração inicial executando EXECUTAR_NO_WINDOWS.bat antes de ativar a inicialização automática."
+                )
+            pasta, saida = _carregar_configuracao()
+        elif args.pasta:
             pasta = Path(args.pasta).expanduser()
             saida = Path(args.saida).expanduser() if args.saida else pasta / "controle_notas.xlsx"
         else:
