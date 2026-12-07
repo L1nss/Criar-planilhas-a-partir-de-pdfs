@@ -82,7 +82,7 @@ Fiscais**, usando o ícone personalizado do projeto.
 O instalador cria uma tarefa para iniciar o processamento automaticamente
 quando sua conta entrar no Windows. Ela usa as pastas salvas em
 `configuracao.json`, atualiza a planilha existente e grava o resultado em
-`logs\\ultima_execucao.log`. Para alterar as pastas, execute
+`logs\ultima_execucao.log`. Para alterar as pastas, execute
 `EXECUTAR_NO_WINDOWS.bat` e pressione **C** durante a contagem.
 
 ## Instalação manual
