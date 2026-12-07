@@ -4,7 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.table import Table, TableStyleInfo
@@ -95,38 +95,129 @@ def _ajustar_larguras(planilha) -> None:
         planilha.column_dimensions[get_column_letter(coluna)].width = larguras.get(titulo, 18)
 
 
+def _chave_origem(caminho: str | Path) -> str:
+    return str(Path(caminho).expanduser().resolve()).casefold()
+
+
+def _aplicar_estilo_linha(ws, linha: int, mapa: dict[str, int]) -> None:
+    ws.row_dimensions[linha].height = 30
+    for titulo, coluna in mapa.items():
+        celula = ws.cell(linha, coluna)
+        celula.font = Font(name="Arial", size=10, color="222222")
+        celula.alignment = Alignment(
+            vertical="top",
+            wrap_text=titulo in {"Descrição / Objeto", "Observação"},
+        )
+        celula.border = Border(left=BORDA, right=BORDA, top=BORDA, bottom=BORDA)
+        if titulo in COLUNAS_MANUAIS:
+            celula.fill = PatternFill("solid", fgColor=AMARELO)
+        if titulo in COLUNAS_MOEDA:
+            celula.number_format = 'R$ #,##0.00'
+        elif titulo in COLUNAS_DATA:
+            celula.number_format = "dd/mm/yyyy"
+        elif titulo in COLUNAS_TEXTO:
+            celula.number_format = "@"
+
+
 def criar_excel(
     notas: Iterable[NotaFiscal],
     erros: list[dict[str, str]],
     caminho_saida: str | Path,
 ) -> Path:
-    """Cria somente a planilha operacional de controle e lançamento."""
+    """Atualiza a planilha existente, preservando campos manuais e linhas antigas."""
     notas = list(notas)
     destino = Path(caminho_saida)
     destino.parent.mkdir(parents=True, exist_ok=True)
     temporario = destino.with_suffix(destino.suffix + ".tmp")
 
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Controle de Notas"
+    if destino.exists():
+        wb = load_workbook(destino)
+        if "Controle de Notas" in wb.sheetnames:
+            ws = wb["Controle de Notas"]
+        else:
+            ws = wb.create_sheet("Controle de Notas")
+    else:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Controle de Notas"
+
     ws.sheet_view.showGridLines = False
     ws.freeze_panes = "D2"
 
-    ws.append([nome for nome, _ in COLUNAS])
+    # Mantém a ordem e as colunas adicionais que o usuário já tenha criado.
+    if ws.max_row == 1 and ws.max_column == 1 and ws.cell(1, 1).value is None:
+        ws.delete_rows(1)
+    cabecalhos = {
+        str(ws.cell(1, coluna).value): coluna
+        for coluna in range(1, ws.max_column + 1)
+        if ws.cell(1, coluna).value not in (None, "")
+    }
+    if not cabecalhos:
+        ws.append([nome for nome, _ in COLUNAS])
+        cabecalhos = {nome: indice for indice, (nome, _) in enumerate(COLUNAS, start=1)}
+    for nome, _ in COLUNAS:
+        if nome not in cabecalhos:
+            coluna = ws.max_column + 1
+            ws.cell(1, coluna, nome)
+            cabecalhos[nome] = coluna
+    if "_chave_origem" not in cabecalhos:
+        coluna = ws.max_column + 1
+        ws.cell(1, coluna, "_chave_origem")
+        cabecalhos["_chave_origem"] = coluna
+    coluna_chave = cabecalhos["_chave_origem"]
+    ws.column_dimensions[get_column_letter(coluna_chave)].hidden = True
+
+    # Primeiro indexa pela chave completa. Em planilhas antigas, usa o nome
+    # do PDF somente quando ele identifica uma única linha sem ambiguidade.
+    por_chave: dict[str, int] = {}
+    por_nome: dict[str, list[int]] = {}
+    for linha in range(2, ws.max_row + 1):
+        chave_existente = ws.cell(linha, coluna_chave).value
+        if chave_existente:
+            por_chave[str(chave_existente).casefold()] = linha
+        nome = ws.cell(linha, cabecalhos["Arquivo PDF"]).value
+        if nome:
+            por_nome.setdefault(Path(str(nome)).name.casefold(), []).append(linha)
+
+    indice_observacao = cabecalhos["Observação"]
+    indice_arquivo = cabecalhos["Arquivo PDF"]
+
+    def localizar_ou_criar(chave: str, nome: str) -> int:
+        existente = por_chave.get(chave)
+        if existente:
+            return existente
+        candidatos = por_nome.get(Path(nome).name.casefold(), [])
+        if len(candidatos) == 1:
+            linha = candidatos[0]
+        else:
+            linha = ws.max_row + 1
+        ws.cell(linha, coluna_chave, chave)
+        por_chave[chave] = linha
+        por_nome.setdefault(Path(nome).name.casefold(), []).append(linha)
+        return linha
+
     for nota in notas:
-        ws.append([
-            _valor_excel(extrator(nota)) if extrator is not None else None
-            for _, extrator in COLUNAS
-        ])
+        chave = _chave_origem(nota.caminho)
+        linha = localizar_ou_criar(chave, nota.arquivo)
+        for nome, extrator in COLUNAS:
+            # Responsável é preenchido manualmente e nunca é sobrescrito.
+            if nome == "Responsável":
+                continue
+            valor = _valor_excel(extrator(nota)) if extrator is not None else None
+            ws.cell(linha, cabecalhos[nome], valor)
 
-    indice_observacao = next(i for i, (nome, _) in enumerate(COLUNAS, start=1) if nome == "Observação")
-    indice_arquivo = next(i for i, (nome, _) in enumerate(COLUNAS, start=1) if nome == "Arquivo PDF")
     for erro in erros:
-        linha = [None] * len(COLUNAS)
-        linha[indice_observacao - 1] = f"ERRO DE LEITURA: {erro.get('erro', 'erro não informado')}"
-        linha[indice_arquivo - 1] = erro.get("arquivo")
-        ws.append(linha)
+        nome = erro.get("arquivo", "")
+        caminho = erro.get("caminho") or nome
+        linha = localizar_ou_criar(_chave_origem(caminho), nome)
+        ws.cell(
+            linha,
+            indice_observacao,
+            f"ERRO DE LEITURA: {erro.get('erro', 'erro não informado')}",
+        )
+        ws.cell(linha, indice_arquivo, nome)
 
+    # Formata cabeçalhos e atualiza todas as linhas sem recriar a planilha.
     for celula in ws[1]:
         celula.fill = PatternFill("solid", fgColor=AZUL)
         celula.font = Font(name="Arial", size=10, bold=True, color=BRANCO)
@@ -134,47 +225,41 @@ def criar_excel(
         celula.border = Border(left=BORDA, right=BORDA, top=BORDA, bottom=BORDA)
     ws.row_dimensions[1].height = 32
 
-    mapa = {ws.cell(1, coluna).value: coluna for coluna in range(1, ws.max_column + 1)}
+    mapa = {nome: coluna for nome, coluna in cabecalhos.items()}
     for linha in range(2, ws.max_row + 1):
-        ws.row_dimensions[linha].height = 30
-        for coluna in range(1, ws.max_column + 1):
-            celula = ws.cell(linha, coluna)
-            titulo = ws.cell(1, coluna).value
-            celula.font = Font(name="Arial", size=10, color="222222")
-            celula.alignment = Alignment(vertical="top", wrap_text=titulo in {"Descrição / Objeto", "Observação"})
-            celula.border = Border(left=BORDA, right=BORDA, top=BORDA, bottom=BORDA)
-            if titulo in COLUNAS_MANUAIS:
-                celula.fill = PatternFill("solid", fgColor=AMARELO)
-            if titulo in COLUNAS_MOEDA:
-                celula.number_format = 'R$ #,##0.00'
-            elif titulo in COLUNAS_DATA:
-                celula.number_format = "dd/mm/yyyy"
-            elif titulo in COLUNAS_TEXTO:
-                celula.number_format = "@"
+        _aplicar_estilo_linha(ws, linha, mapa)
 
     if ws.max_row >= 2:
         referencia = f"A1:{get_column_letter(ws.max_column)}{ws.max_row}"
-        tabela = Table(displayName="ControleNotas", ref=referencia)
-        tabela.tableStyleInfo = TableStyleInfo(
-            name="TableStyleMedium2",
-            showFirstColumn=False,
-            showLastColumn=False,
-            showRowStripes=True,
-            showColumnStripes=False,
-        )
-        ws.add_table(tabela)
+        tabela = ws.tables.get("ControleNotas")
+        if tabela is None:
+            tabela = Table(displayName="ControleNotas", ref=referencia)
+            tabela.tableStyleInfo = TableStyleInfo(
+                name="TableStyleMedium2",
+                showFirstColumn=False,
+                showLastColumn=False,
+                showRowStripes=True,
+                showColumnStripes=False,
+            )
+            ws.add_table(tabela)
+        else:
+            tabela.ref = referencia
 
-        coluna_observacao = get_column_letter(mapa["Observação"])
-        ws.conditional_formatting.add(
-            f"{coluna_observacao}2:{coluna_observacao}{ws.max_row}",
-            FormulaRule(
-                formula=[f'ISNUMBER(SEARCH("ERRO",{coluna_observacao}2))'],
-                fill=PatternFill("solid", fgColor=VERMELHO),
-            ),
+        coluna_observacao = get_column_letter(indice_observacao)
+        regra_existente = any(
+            coluna_observacao in str(regra.sqref)
+            for regra in ws.conditional_formatting
         )
+        if not regra_existente:
+            ws.conditional_formatting.add(
+                f"{coluna_observacao}2:{coluna_observacao}{ws.max_row}",
+                FormulaRule(
+                    formula=[f'ISNUMBER(SEARCH("ERRO",{coluna_observacao}2))'],
+                    fill=PatternFill("solid", fgColor=VERMELHO),
+                ),
+            )
 
     _ajustar_larguras(ws)
-    ws.auto_filter.ref = ws.dimensions
     wb.properties.title = "Controle e lançamento de notas fiscais"
     wb.properties.subject = "Dados extraídos de PDFs para controle administrativo"
     wb.save(temporario)
