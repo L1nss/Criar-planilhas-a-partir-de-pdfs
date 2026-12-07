@@ -176,7 +176,7 @@ def criar_excel(
         if chave_existente:
             por_chave[str(chave_existente).casefold()] = linha
         nome = ws.cell(linha, cabecalhos["Arquivo PDF"]).value
-        if nome:
+        if nome and not chave_existente:
             por_nome.setdefault(Path(str(nome)).name.casefold(), []).append(linha)
 
     indice_observacao = cabecalhos["Observação"]
@@ -186,14 +186,15 @@ def criar_excel(
         existente = por_chave.get(chave)
         if existente:
             return existente
-        candidatos = por_nome.get(Path(nome).name.casefold(), [])
+        chave_nome = Path(nome).name.casefold()
+        candidatos = por_nome.get(chave_nome, [])
         if len(candidatos) == 1:
             linha = candidatos[0]
+            por_nome[chave_nome] = []
         else:
             linha = ws.max_row + 1
         ws.cell(linha, coluna_chave, chave)
         por_chave[chave] = linha
-        por_nome.setdefault(Path(nome).name.casefold(), []).append(linha)
         return linha
 
     for nota in notas:
